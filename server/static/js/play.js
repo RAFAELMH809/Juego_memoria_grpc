@@ -14,13 +14,16 @@ const state = {
   selected: [],
   firstPreview: null,
   winnerShownForMatch: "",
-  playerId: localStorage.getItem("memory_player_id") || "",
-  playerName: localStorage.getItem("memory_player_name") || "",
-  sessionId: localStorage.getItem("memory_session_id") || buildSessionId(),
-  latencySamples: []
+  playerId: sessionStorage.getItem("memory_player_id") || "",
+  playerName: sessionStorage.getItem("memory_player_name") || "",
+  sessionId: sessionStorage.getItem("memory_session_id") || buildSessionId(),
+  latencySamples: [],
+  inputLocked: false,
+  eventSource: null,
+  reconnectTimer: 0
 };
 
-localStorage.setItem("memory_session_id", state.sessionId);
+sessionStorage.setItem("memory_session_id", state.sessionId);
 
 const statusLabelMap = {
   WAITING_FOR_PLAYERS: "Esperando jugadores",
@@ -96,6 +99,48 @@ function coordKey(row, col) {
   return `${row}:${col}`;
 }
 
+function normalizeCellPosition(cell, index, cols) {
+  const explicitRow = Number(cell.row);
+  const explicitCol = Number(cell.col);
+
+  return {
+    row: Number.isFinite(explicitRow) ? explicitRow : Math.floor(index / cols),
+    col: Number.isFinite(explicitCol) ? explicitCol : index % cols
+  };
+}
+
+function lookupCell(row, col) {
+  const board = state.snapshot?.board;
+  const cells = board?.cells || [];
+  const cols = Number(board?.cols || 0);
+  if (!cols) return null;
+
+  return cells.find((item, index) => {
+    const position = normalizeCellPosition(item, index, cols);
+    return position.row === row && position.col === col;
+  });
+}
+
+function resolveCellFromClick(event) {
+  const target = event.target;
+  if (!(target instanceof HTMLElement)) return null;
+
+  const cellButton = target.closest(".cell");
+  if (cellButton instanceof HTMLButtonElement) {
+    if (cellButton.disabled) return null;
+
+    const row = Number(cellButton.dataset.row);
+    const col = Number(cellButton.dataset.col);
+    if (Number.isNaN(row) || Number.isNaN(col)) return null;
+
+    const cell = lookupCell(row, col);
+    if (!cell || cell.is_matched) return null;
+    return { row, col };
+  }
+
+  return null;
+}
+
 function renderBoard(snapshot) {
   if (!snapshot?.board) return;
 
@@ -107,9 +152,14 @@ function renderBoard(snapshot) {
     ? coordKey(state.firstPreview.row, state.firstPreview.col)
     : "";
 
+  const isMyTurn = snapshot.current_turn_player_id && snapshot.current_turn_player_id === state.playerId;
+  const canInteract = isMyTurn && !snapshot.game_over && state.playerId && !state.inputLocked;
+  el.board.classList.toggle("board-disabled", !canInteract);
+
   el.board.innerHTML = board.cells
-    .map((cell) => {
-      const key = coordKey(cell.row, cell.col);
+    .map((cell, index) => {
+      const { row, col } = normalizeCellPosition(cell, index, board.cols);
+      const key = coordKey(row, col);
       const isPreview = previewKey === key;
       const shouldFlip = cell.is_revealed || cell.is_matched || isPreview;
       const faceValue = isPreview ? state.firstPreview.value : cell.value;
@@ -117,8 +167,8 @@ function renderBoard(snapshot) {
       const classes = ["cell", shouldFlip ? "flipped" : "", cell.is_revealed ? "revealed" : "", cell.is_matched ? "matched" : ""];
       if (selectedSet.has(key)) classes.push("selected");
 
-      return `<button class="${classes.join(" ")}" data-row="${cell.row}" data-col="${cell.col}" ${
-        cell.is_matched ? "disabled" : ""
+      return `<button type="button" class="${classes.join(" ")}" data-row="${row}" data-col="${col}" ${
+        cell.is_matched || !canInteract ? "disabled" : ""
       }>
         <span class="cell-inner">
           <span class="cell-face cell-front">■</span>
@@ -235,8 +285,8 @@ async function joinGame() {
     const payload = await response.json();
     state.playerId = payload.player_id;
     state.playerName = playerName;
-    localStorage.setItem("memory_player_id", state.playerId);
-    localStorage.setItem("memory_player_name", state.playerName);
+    sessionStorage.setItem("memory_player_id", state.playerId);
+    sessionStorage.setItem("memory_player_name", state.playerName);
 
     setJoinStatus(`Conectado como ${playerName}. Espera tu turno.`);
     renderSnapshot(payload.snapshot);
@@ -257,6 +307,9 @@ async function playSelected() {
   if (state.selected.length !== 2) return;
 
   const [a, b] = state.selected;
+
+  state.inputLocked = true;
+  renderSnapshot(state.snapshot);
 
   try {
     const response = await fetchWithTelemetry("/api/play", {
@@ -289,6 +342,7 @@ async function playSelected() {
     console.error("play failed", error);
     setJoinStatus("Error de red al enviar jugada.");
   } finally {
+    state.inputLocked = false;
     state.selected = [];
     renderSnapshot(state.snapshot);
   }
@@ -299,6 +353,9 @@ async function previewFirstCard(row, col) {
     setJoinStatus("Primero debes unirte al juego.");
     return false;
   }
+
+  state.inputLocked = true;
+  renderSnapshot(state.snapshot);
 
   try {
     const response = await fetchWithTelemetry("/api/preview", {
@@ -320,7 +377,7 @@ async function previewFirstCard(row, col) {
     }
 
     const payload = await response.json();
-    state.firstPreview = { row, col, value: payload.value };
+    state.firstPreview = { row: payload.row, col: payload.col, value: payload.value };
     setJoinStatus(payload.reason || "Primera carta volteada");
     renderSnapshot(payload.snapshot);
     return true;
@@ -328,28 +385,38 @@ async function previewFirstCard(row, col) {
     console.error("preview failed", error);
     setJoinStatus("Error de red al voltear la primera carta.");
     return false;
+  } finally {
+    state.inputLocked = false;
+    renderSnapshot(state.snapshot);
   }
 }
 
 async function onBoardClick(event) {
-  const target = event.target;
-  if (!(target instanceof HTMLElement)) return;
-  const cellButton = target.closest(".cell");
-  if (!(cellButton instanceof HTMLElement)) return;
+  if (state.inputLocked) return;
+  if (!state.snapshot || state.snapshot.current_turn_player_id !== state.playerId) return;
 
-  const row = Number(cellButton.dataset.row);
-  const col = Number(cellButton.dataset.col);
-  if (Number.isNaN(row) || Number.isNaN(col)) return;
+  const derived = resolveCellFromClick(event);
+  if (!derived) return;
 
-  if (state.selected.some((p) => p.row === row && p.col === col)) return;
+  const row = derived.row;
+  const col = derived.col;
 
   if (state.selected.length === 0) {
     const ok = await previewFirstCard(row, col);
     if (!ok) {
       state.selected = [];
+      state.firstPreview = null;
       return;
     }
     state.selected = [{ row, col }];
+    return;
+  }
+
+  const first = state.selected[0];
+  if (first && first.row === row && first.col === col) {
+    state.selected = [];
+    state.firstPreview = null;
+    setJoinStatus("Seleccion cancelada. Elige otra carta.");
     renderSnapshot(state.snapshot);
     return;
   }
@@ -368,7 +435,13 @@ async function onBoardClick(event) {
 }
 
 function connectEvents() {
+  if (state.eventSource && state.eventSource.readyState !== EventSource.CLOSED) {
+    return;
+  }
+
   const source = new EventSource("/events");
+  state.eventSource = source;
+
   source.addEventListener("game_update", (event) => {
     const payload = JSON.parse(event.data);
     if (payload.event) {
@@ -382,7 +455,13 @@ function connectEvents() {
 
   source.onerror = () => {
     source.close();
-    setTimeout(connectEvents, 1500);
+    state.eventSource = null;
+    if (state.reconnectTimer) return;
+
+    state.reconnectTimer = window.setTimeout(() => {
+      state.reconnectTimer = 0;
+      connectEvents();
+    }, 1500);
   };
 }
 
@@ -404,6 +483,17 @@ function init() {
   });
   el.winnerOverlay.addEventListener("click", () => {
     el.winnerOverlay.classList.add("hidden");
+  });
+
+  window.addEventListener("pagehide", () => {
+    if (state.reconnectTimer) {
+      window.clearTimeout(state.reconnectTimer);
+      state.reconnectTimer = 0;
+    }
+    if (state.eventSource) {
+      state.eventSource.close();
+      state.eventSource = null;
+    }
   });
 }
 

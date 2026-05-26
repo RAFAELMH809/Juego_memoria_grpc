@@ -49,6 +49,11 @@ class MemoryGameServiceStub(object):
                 request_serializer=memory__game__pb2.PlayTurnRequest.SerializeToString,
                 response_deserializer=memory__game__pb2.PlayTurnResponse.FromString,
                 _registered_method=True)
+        self.PreviewFirstPick = channel.unary_unary(
+                '/memorygame.MemoryGameService/PreviewFirstPick',
+                request_serializer=memory__game__pb2.PreviewFirstPickRequest.SerializeToString,
+                response_deserializer=memory__game__pb2.PreviewFirstPickResponse.FromString,
+                _registered_method=True)
         self.SubscribeToUpdates = channel.unary_stream(
                 '/memorygame.MemoryGameService/SubscribeToUpdates',
                 request_serializer=memory__game__pb2.SubscribeRequest.SerializeToString,
@@ -82,6 +87,12 @@ class MemoryGameServiceServicer(object):
         raise NotImplementedError('Method not implemented!')
 
     def PlayTurn(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def PreviewFirstPick(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -122,6 +133,11 @@ def add_MemoryGameServiceServicer_to_server(servicer, server):
                     servicer.PlayTurn,
                     request_deserializer=memory__game__pb2.PlayTurnRequest.FromString,
                     response_serializer=memory__game__pb2.PlayTurnResponse.SerializeToString,
+            ),
+            'PreviewFirstPick': grpc.unary_unary_rpc_method_handler(
+                    servicer.PreviewFirstPick,
+                    request_deserializer=memory__game__pb2.PreviewFirstPickRequest.FromString,
+                    response_serializer=memory__game__pb2.PreviewFirstPickResponse.SerializeToString,
             ),
             'SubscribeToUpdates': grpc.unary_stream_rpc_method_handler(
                     servicer.SubscribeToUpdates,
@@ -220,6 +236,33 @@ class MemoryGameService(object):
             '/memorygame.MemoryGameService/PlayTurn',
             memory__game__pb2.PlayTurnRequest.SerializeToString,
             memory__game__pb2.PlayTurnResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PreviewFirstPick(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/memorygame.MemoryGameService/PreviewFirstPick',
+            memory__game__pb2.PreviewFirstPickRequest.SerializeToString,
+            memory__game__pb2.PreviewFirstPickResponse.FromString,
             options,
             channel_credentials,
             insecure,

@@ -18,3 +18,9 @@ env/
 
 # Docker override/local artifacts
 docker-compose.override.yml
+
+# Local agent/temp artifacts
+.agents/
+tex2pdf.*/
+skills-lock.json
+server/static/js/play_v*.js

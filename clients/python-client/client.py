@@ -195,6 +195,18 @@ def run_cli(host: str, port: int, player_name: str) -> None:
                     print("Coordenadas invalidas. Deben ser enteros.")
                     continue
 
+                with holder_lock:
+                    current_snapshot = snapshot_holder.get("snapshot")
+
+                if (
+                    current_snapshot
+                    and current_snapshot.current_turn_player_id
+                    and current_snapshot.current_turn_player_id != player_id
+                ):
+                    current_name = current_snapshot.current_turn_player_name or "N/A"
+                    print(f"No es tu turno. Turno actual: {current_name}")
+                    continue
+
                 safe_play_turn(stub, player_id, (r1, c1), (r2, c2))
                 continue
 

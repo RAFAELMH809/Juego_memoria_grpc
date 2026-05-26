@@ -335,9 +335,14 @@ class GameEngine:
 
             existing = self._pending_first_pick.get(player_id)
             if existing and existing != (row, col):
+                self._pending_first_pick[player_id] = (row, col)
+                self._player_help_counts[player_id] = self._player_help_counts.get(player_id, 0) + 1
                 return {
-                    "success": False,
-                    "reason": "Ya elegiste la primera carta. Selecciona la segunda.",
+                    "success": True,
+                    "reason": "Primera carta actualizada",
+                    "row": row,
+                    "col": col,
+                    "value": self._board_values[row][col],
                     "snapshot": self._build_snapshot_locked(),
                 }
 
@@ -446,6 +451,14 @@ class GameEngine:
                         "ranking": [],
                         "recent_events": [],
                     }
+                if not record.get("players"):
+                    return {
+                        "success": False,
+                        "reason": "Historial simplificado: estadisticas no disponibles",
+                        "snapshot": {},
+                        "ranking": [],
+                        "recent_events": [],
+                    }
                 players = record.get("players", [])
                 ranking = sorted(players, key=lambda item: (-item.get("score", 0), item.get("average_response_time", 0)))
                 return {
@@ -492,8 +505,75 @@ class GameEngine:
                 return {"success": False, "reason": "Partida no encontrada", "matches": []}
             return {"success": True, "reason": "OK", "matches": [match]}
 
-        matches = self.storage.list_matches(limit=limit)
+        matches = self.storage.list_matches(limit=None)
+        if matches and "id_ron" in matches[0] and "match_id" not in matches[0]:
+            return {
+                "success": True,
+                "reason": "OK",
+                "matches": self._group_metric_history_locked(matches, limit),
+            }
+        if limit is not None and limit > 0:
+            matches = matches[:limit]
         return {"success": True, "reason": "OK", "matches": matches}
+
+    def _group_metric_history_locked(
+        self,
+        records: list[dict[str, Any]],
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        grouped: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+
+        for entry in records:
+            match_id_value = str(entry.get("id_ron", ""))
+            if not match_id_value or match_id_value in seen_ids:
+                continue
+            seen_ids.add(match_id_value)
+
+            round_entries = [
+                item for item in records if str(item.get("id_ron", "")) == match_id_value
+            ]
+            grouped.append(self._metric_round_to_history_match_locked(match_id_value, round_entries))
+
+            if len(grouped) >= limit:
+                break
+
+        return grouped
+
+    def _metric_round_to_history_match_locked(
+        self,
+        match_id_value: str,
+        entries: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        first = entries[0] if entries else {}
+        tam_tab = str(first.get("tam_tab", "4x4"))
+        rows, cols = (4, 4)
+        if "x" in tam_tab:
+            parts = tam_tab.split("x", 1)
+            try:
+                rows = int(parts[0])
+                cols = int(parts[1])
+            except ValueError:
+                rows, cols = (4, 4)
+
+        best_score = max((int(item.get("tot_aci", 0)) for item in entries), default=0)
+        winners = [
+            str(item.get("nom_jug") or item.get("id_jug", ""))[:8]
+            for item in entries
+            if int(item.get("tot_aci", 0)) == best_score and (item.get("nom_jug") or item.get("id_jug"))
+        ]
+
+        return {
+            "match_id": match_id_value,
+            "started_at": "",
+            "finished_at": "",
+            "rows": rows,
+            "cols": cols,
+            "status": "FINISHED",
+            "winners": winners,
+            "players": [],
+            "events": [],
+        }
 
     def play_turn(
         self,
@@ -509,18 +589,7 @@ class GameEngine:
 
             pending_first = self._pending_first_pick.get(player_id)
             if pending_first and pending_first != first:
-                return {
-                    "accepted": False,
-                    "reason": "La primera carta no coincide con tu seleccion previa.",
-                    "matched": False,
-                    "game_over": self._status == FINISHED,
-                    "snapshot": self._build_snapshot_locked(),
-                    "event": self._add_event_locked(
-                        "SYSTEM_MESSAGE",
-                        f"Turno rechazado para jugador {player_id}: primera carta invalida",
-                        actor_player_id=player_id,
-                    ),
-                }
+                self._pending_first_pick.pop(player_id, None)
 
             validation_error = self._validate_turn_locked(player_id, first, second)
             if validation_error:
@@ -947,25 +1016,8 @@ class GameEngine:
             return
 
         round_metrics = self._build_round_metrics_locked()
-
-        record = {
-            "match_id": self._match_id,
-            "id_ron": self._match_id,
-            "started_at": self._started_at,
-            "finished_at": self._finished_at,
-            "rows": self._board_rows,
-            "cols": self._board_cols,
-            "tam_tab": f"{self._board_rows}x{self._board_cols}",
-            "niv_dif": self._difficulty_level_locked(),
-            "status": self._status,
-            "winners": self._winners,
-            "players": [
-                self._players[player_id].to_storage_dict() for player_id in self._player_order
-            ],
-            "round_metrics": round_metrics,
-            "events": list(self._event_history),
-        }
-        self.storage.save_match(record)
+        for entry in round_metrics:
+            self.storage.save_match(entry)
         self._persisted = True
 
     def _set_player_session_locked(self, player_id: str, session_id: str) -> None:
@@ -1001,8 +1053,6 @@ class GameEngine:
         return "alto"
 
     def _build_round_metrics_locked(self) -> list[dict[str, Any]]:
-        pairs_total = (self._board_rows * self._board_cols) // 2
-        expected_round_ms = float(pairs_total * 3000)
         t_ron_ms = round(self._round_elapsed_ms, 3)
         round_samples: list[dict[str, Any]] = []
 
@@ -1016,32 +1066,18 @@ class GameEngine:
                 turn.get("t_resp_ms", round(turn.get("response_time", 0.0) * 1000.0, 3))
                 for turn in player.turn_history
             ]
-            avg_t_resp_ms = mean(turn_response_ms) if turn_response_ms else 0.0
             max_racha_aci, max_racha_err = self._compute_streaks_locked(player.turn_history)
             rec_par = self._compute_rec_par_locked(player.turn_history)
-            idx_efi = self._compute_idx_efi_locked(
-                t_ron_ms=t_ron_ms,
-                expected_round_ms=expected_round_ms,
-                tasa_aci=tasa_aci,
-                tot_err=total_errors,
-                total_moves=total_moves,
-            )
-            etiqueta = self._classify_performance_locked(
-                t_ron_ms=t_ron_ms,
-                expected_round_ms=expected_round_ms,
-                tasa_aci=tasa_aci,
-                idx_efi=idx_efi,
-            )
 
             round_samples.append(
                 {
                     "id_jug": player_id,
+                    "nom_jug": player.name,
                     "id_ses": self._player_sessions.get(player_id, ""),
                     "id_ron": self._match_id,
                     "niv_dif": self._difficulty_level_locked(),
                     "tam_tab": f"{self._board_rows}x{self._board_cols}",
-                    "t_resp_ms": round(avg_t_resp_ms, 3),
-                    "t_resp_ms_hist": turn_response_ms,
+                    "t_resp_ms": turn_response_ms,
                     "t_ron_ms": t_ron_ms,
                     "tot_aci": total_hits,
                     "tot_err": total_errors,
@@ -1051,8 +1087,6 @@ class GameEngine:
                     "rec_par": round(rec_par, 6),
                     "tot_ayu": self._player_help_counts.get(player_id, 0),
                     "lat_red_ms": round(self._average_latency_ms_locked(player_id), 3),
-                    "idx_efi": round(idx_efi, 6),
-                    "desempeno": etiqueta,
                 }
             )
         return round_samples

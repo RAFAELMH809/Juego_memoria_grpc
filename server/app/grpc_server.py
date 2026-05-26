@@ -123,7 +123,11 @@ class MemoryGameGrpcService(memory_game_pb2_grpc.MemoryGameServiceServicer):
         self.engine = engine
 
     def JoinGame(self, request, context):
-        result = self.engine.join_game(request.player_name)
+        result = self.engine.join_game(
+            request.player_name,
+            session_id=request.session_id,
+            client_latency_ms=request.client_latency_ms,
+        )
         if not result["accepted"]:
             context.set_code(grpc.StatusCode.FAILED_PRECONDITION)
             context.set_details(result["reason"])
@@ -148,6 +152,8 @@ class MemoryGameGrpcService(memory_game_pb2_grpc.MemoryGameServiceServicer):
             request.player_id,
             (request.first.row, request.first.col),
             (request.second.row, request.second.col),
+            session_id=request.session_id,
+            client_latency_ms=request.client_latency_ms,
         )
 
         if not result["accepted"]:
@@ -161,6 +167,28 @@ class MemoryGameGrpcService(memory_game_pb2_grpc.MemoryGameServiceServicer):
             game_over=result["game_over"],
             snapshot=_to_snapshot(result["snapshot"]),
             event=_to_event(result["event"]),
+        )
+
+    def PreviewFirstPick(self, request, context):
+        result = self.engine.preview_first_pick(
+            request.player_id,
+            request.row,
+            request.col,
+            session_id=request.session_id,
+            client_latency_ms=request.client_latency_ms,
+        )
+
+        if not result["success"]:
+            context.set_code(grpc.StatusCode.FAILED_PRECONDITION)
+            context.set_details(result["reason"])
+
+        return memory_game_pb2.PreviewFirstPickResponse(
+            success=result["success"],
+            reason=result["reason"],
+            row=result.get("row", 0),
+            col=result.get("col", 0),
+            value=result.get("value", ""),
+            snapshot=_to_snapshot(result["snapshot"]),
         )
 
     def SubscribeToUpdates(self, request, context):

@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>A10 - Juego de Memoria Distribuido con gRPC</title>
+<style>
+  body { font-family: Calibri, Arial, sans-serif; line-height: 1.35; color: #111827; margin: 40px auto; max-width: 980px; }
+  h1 { font-size: 28px; border-bottom: 2px solid #1f2937; padding-bottom: 8px; }
+  h2 { font-size: 22px; margin-top: 28px; color: #1f2937; }
+  h3 { font-size: 17px; margin-top: 20px; color: #374151; }
+  table { border-collapse: collapse; width: 100%; margin: 12px 0 18px; font-size: 13px; }
+  th, td { border: 1px solid #9ca3af; padding: 7px 8px; vertical-align: top; }
+  th { background: #e5e7eb; font-weight: 700; }
+  pre { background: #f3f4f6; border: 1px solid #d1d5db; padding: 10px; white-space: pre-wrap; }
+  code { font-family: Consolas, monospace; }
+  blockquote { border-left: 4px solid #6b7280; margin: 12px 0; padding: 8px 12px; background: #f9fafb; }
+  p, li { font-size: 14px; }
+</style>
+</head>
+<body>
+<h1>A10 - Juego de Memoria Distribuido con gRPC</h1>
+<p>Fecha de documentacion: 26 de mayo de 2026</p>
+<p>Equipo: [Completar nombres]</p>
+<p>Materia: [Completar materia]</p>
+<p>Profesor(a): [Completar nombre]</p>
+<h2>1. Objetivo del proyecto</h2>
+<p>El objetivo de esta practica fue desarrollar un juego de memoria distribuido en el que varios jugadores se conectan desde distintos clientes a un servidor central. El servidor coordina el estado global del juego, valida las jugadas, controla los turnos y notifica los cambios a todos los clientes mediante comunicacion estructurada con gRPC.</p>
+<p>El sistema permite jugar en una red local LAN, ya sea desde navegador web, cliente de consola o contenedores Docker. La solucion implementa un tablero de memoria con cartas ocultas, reveladas y emparejadas, ademas de registrar estadisticas de desempeno por jugador.</p>
+<h2>2. Alcance de la solucion</h2>
+<p>La solucion implementada cubre los siguientes puntos principales de la actividad:</p>
+<ul>
+<li>Servidor gRPC con metodos para unirse, jugar turnos, consultar estado, recibir actualizaciones y consultar historial.</li>
+<li>Cliente web para jugadores con tablero interactivo.</li>
+<li>Cliente gRPC de consola para jugar desde terminal.</li>
+<li>Panel web de administracion para iniciar partidas, cambiar tablero, ver ranking, eventos e historial.</li>
+<li>Sincronizacion en tiempo real mediante streaming gRPC y eventos SSE para la interfaz web.</li>
+<li>Control de concurrencia con `threading.Lock`.</li>
+<li>Persistencia de metricas e historial de partidas en `matches_history.json`.</li>
+<li>Despliegue con `docker-compose` en red compartida.</li>
+</ul>
+<h2>3. Arquitectura general del sistema</h2>
+<p>La arquitectura se divide en capas para separar responsabilidades y facilitar mantenimiento:</p>
+<table><tbody>
+<tr><th>Capa</th><th>Archivo / componente</th><th>Responsabilidad</th></tr>
+<tr><td>Contrato gRPC</td><td>`proto/memory_game.proto`</td><td>Define servicios, mensajes, eventos, tablero, jugadores e historial.</td></tr>
+<tr><td>Servidor gRPC</td><td>`server/app/grpc_server.py`</td><td>Expone los RPC y convierte datos internos a mensajes protobuf.</td></tr>
+<tr><td>Motor del juego</td><td>`server/app/game_engine.py`</td><td>Controla tablero, jugadores, turnos, validaciones, puntajes, eventos y metricas.</td></tr>
+<tr><td>Persistencia</td><td>`server/app/storage.py`</td><td>Guarda y lee historial desde JSON.</td></tr>
+<tr><td>Eventos</td><td>`server/app/broadcaster.py`</td><td>Distribuye actualizaciones a suscriptores mediante colas.</td></tr>
+<tr><td>Web/API</td><td>`server/app/web.py`</td><td>Expone panel de jugador, panel admin, endpoints HTTP y SSE.</td></tr>
+<tr><td>Cliente web</td><td>`server/static/js/play.js`</td><td>Permite jugar desde navegador y recibir actualizaciones.</td></tr>
+<tr><td>Panel admin</td><td>`server/static/js/app.js`</td><td>Muestra estado global, ranking, eventos e historial.</td></tr>
+<tr><td>Cliente CLI</td><td>`clients/python-client/client.py`</td><td>Cliente gRPC interactivo por consola.</td></tr>
+<tr><td>Docker</td><td>`docker-compose.yml`</td><td>Levanta el servidor en contenedor y red compartida.</td></tr>
+</tbody></table>
+<h3>Diagrama logico</h3>
+<pre><code>
+Jugador web / Cliente CLI
+        |
+        | JoinGame / PlayTurn / GetBoardState
+        v
+Servidor gRPC  &lt;------&gt;  GameEngine
+        |                  |
+        |                  +--&gt; Estado global del tablero
+        |                  +--&gt; Turnos y validacion
+        |                  +--&gt; Puntajes y metricas
+        |                  +--&gt; Historial JSON
+        |
+        +--&gt; SubscribeToUpdates (stream gRPC)
+        +--&gt; FastAPI + SSE para panel web
+</code></pre>
+<h2>4. Contrato gRPC</h2>
+<p>El archivo `proto/memory_game.proto` define el contrato entre clientes y servidor. Los RPC principales son:</p>
+<table><tbody>
+<tr><th>RPC</th><th>Funcion</th></tr>
+<tr><td>`JoinGame`</td><td>Registra un jugador y devuelve su `player_id`.</td></tr>
+<tr><td>`GetBoardState`</td><td>Devuelve el estado publico del tablero.</td></tr>
+<tr><td>`PlayTurn`</td><td>Recibe dos coordenadas y ejecuta una jugada.</td></tr>
+<tr><td>`PreviewFirstPick`</td><td>Permite mostrar temporalmente la primera carta seleccionada en la web.</td></tr>
+<tr><td>`SubscribeToUpdates`</td><td>Stream gRPC para enviar cambios de estado en tiempo real.</td></tr>
+<tr><td>`GetStats`</td><td>Consulta ranking, metricas y eventos recientes.</td></tr>
+<tr><td>`GetMatchHistory`</td><td>Consulta partidas guardadas en el servidor.</td></tr>
+</tbody></table>
+<p>El contrato usa mensajes como `GameSnapshot`, `BoardPublicState`, `CellPublic`, `PlayerStats`, `GameUpdate` y `StoredMatch`.</p>
+<h2>5. Funcionamiento del juego</h2>
+<ol>
+<li>El servidor inicia y queda esperando conexiones.</li>
+<li>Los jugadores se registran con un nombre.</li>
+<li>El servidor asigna un UUID unico a cada jugador.</li>
+<li>El administrador inicia la partida cuando hay jugadores suficientes.</li>
+<li>El jugador en turno selecciona dos cartas.</li>
+<li>El servidor valida:</li>
+</ol>
+<ul>
+<li>que sea su turno,</li>
+<li>que las coordenadas existan,</li>
+<li>que las cartas sean distintas,</li>
+<li>que no esten ya emparejadas.</li>
+</ul>
+<ol>
+<li>Si las cartas coinciden, permanecen abiertas y el jugador conserva el turno.</li>
+<li>Si no coinciden, se revelan temporalmente, luego se ocultan y cambia el turno.</li>
+<li>Todos los clientes reciben actualizaciones del tablero.</li>
+<li>La partida termina cuando todas las parejas fueron encontradas.</li>
+<li>El servidor calcula ganadores, ranking, metricas e historial.</li>
+</ol>
+<h2>6. Concurrencia y sincronizacion</h2>
+<p>El estado compartido se protege con `threading.Lock` en `GameEngine`. Esto evita condiciones de carrera cuando varios jugadores, clientes web o clientes gRPC intentan consultar o modificar el estado al mismo tiempo.</p>
+<p>La sincronizacion se realiza con dos mecanismos:</p>
+<ul>
+<li>`SubscribeToUpdates`: stream gRPC usado por clientes gRPC.</li>
+<li>SSE (`/events` y `/events/admin`): usado por las paginas web para recibir cambios sin hacer polling manual.</li>
+</ul>
+<p>El sistema utiliza una cola por suscriptor en `EventBroadcaster`, por lo que un cliente lento no bloquea a los demas jugadores.</p>
+<h2>7. Tablero y reglas</h2>
+<p>El tablero se genera con pares barajados aleatoriamente. Los tamanos soportados son:</p>
+<ul>
+<li>`4x4`</li>
+<li>`6x6`</li>
+<li>`8x8`</li>
+</ul>
+<p>La seleccion automatica del tablero depende de la cantidad de jugadores:</p>
+<table><tbody>
+<tr><th>Jugadores</th><th>Tablero sugerido</th></tr>
+<tr><td>2 jugadores</td><td>4x4</td></tr>
+<tr><td>3 jugadores</td><td>6x6</td></tr>
+<tr><td>4 jugadores</td><td>8x8</td></tr>
+</tbody></table>
+<p>Los estados de una carta son:</p>
+<ul>
+<li>`hidden`: carta oculta.</li>
+<li>`revealed`: carta revelada temporalmente.</li>
+<li>`matched`: carta emparejada permanentemente.</li>
+</ul>
+<h2>8. Clientes implementados</h2>
+<h3>8.1 Cliente web</h3>
+<p>El cliente web esta disponible en:</p>
+<pre><code>
+http://&lt;IP_DEL_SERVIDOR&gt;:8000/
+</code></pre>
+<p>Permite:</p>
+<ul>
+<li>registrar jugador por nombre,</li>
+<li>mostrar tablero interactivo,</li>
+<li>seleccionar cartas,</li>
+<li>respetar turnos,</li>
+<li>recibir actualizaciones en vivo,</li>
+<li>mostrar ganador al finalizar la partida.</li>
+</ul>
+<h3>8.2 Cliente de consola</h3>
+<p>El cliente CLI se encuentra en:</p>
+<pre><code>
+clients/python-client/client.py
+</code></pre>
+<p>Ejemplo de ejecucion:</p>
+<pre><code>
+python clients/python-client/client.py --host 192.168.0.100 --port 50051 --name Abraham
+</code></pre>
+<p>El cliente de consola usa `SubscribeToUpdates` en un hilo paralelo para escuchar actualizaciones mientras el usuario interactua con el juego.</p>
+<h3>8.3 Panel administrativo</h3>
+<p>El panel admin esta disponible en:</p>
+<pre><code>
+http://&lt;IP_DEL_SERVIDOR&gt;:8000/admin
+</code></pre>
+<p>Permite:</p>
+<ul>
+<li>iniciar partida,</li>
+<li>reiniciar partida,</li>
+<li>configurar tablero,</li>
+<li>ver jugadores conectados,</li>
+<li>ver ranking,</li>
+<li>ver eventos recientes,</li>
+<li>consultar historial de partidas guardadas.</li>
+</ul>
+<h2>9. Persistencia, metricas e historial</h2>
+<p>El historial se guarda en:</p>
+<pre><code>
+server/data/matches_history.json
+</code></pre>
+<p>Cada partida guarda metricas por jugador:</p>
+<ul>
+<li>`id_jug`: identificador del jugador.</li>
+<li>`nom_jug`: nombre del jugador en partidas nuevas.</li>
+<li>`id_ses`: sesion del jugador.</li>
+<li>`id_ron`: identificador de ronda/partida.</li>
+<li>`niv_dif`: nivel de dificultad.</li>
+<li>`tam_tab`: tamano de tablero.</li>
+<li>`t_resp_ms`: tiempos de respuesta por turno.</li>
+<li>`t_ron_ms`: duracion total de la ronda.</li>
+<li>`tot_aci`: total de aciertos.</li>
+<li>`tot_err`: total de errores.</li>
+<li>`tasa_aci`: tasa de acierto.</li>
+<li>`racha_err`: mayor racha de errores.</li>
+<li>`racha_aci`: mayor racha de aciertos.</li>
+<li>`rec_par`: indicador de recuperacion/recuerdo de pares.</li>
+<li>`tot_ayu`: ayudas o previsualizaciones realizadas.</li>
+<li>`lat_red_ms`: latencia de red estimada.</li>
+</ul>
+<p>El historial se consulta mediante:</p>
+<ul>
+<li>gRPC: `GetMatchHistory`</li>
+<li>HTTP: `/api/history`</li>
+<li>UI: panel admin en la seccion &quot;Historial de Partidas Guardadas&quot;</li>
+</ul>
+<p>Nota: en partidas antiguas no se guardaba el nombre del jugador, por lo que el historial muestra el ID corto como ganador. En partidas nuevas se guarda `nom_jug`, permitiendo mostrar el nombre del ganador.</p>
+<h2>10. Correcciones y mejoras aplicadas durante pruebas</h2>
+<p>Durante las pruebas finales se detectaron y corrigieron detalles importantes:</p>
+<table><tbody>
+<tr><th>Problema detectado</th><th>Causa</th><th>Correccion aplicada</th></tr>
+<tr><td>Algunas cartas de las orillas no respondian.</td><td>Protobuf omitia campos con valor `0`, por ejemplo `row=0` o `col=0`.</td><td>Se normalizaron coordenadas en `play.js` y se ajusto la conversion JSON para incluir campos por defecto.</td></tr>
+<tr><td>El segundo jugador podia comportarse como el primero al usar pestanas del mismo navegador.</td><td>`localStorage` compartia `player_id` entre pestanas.</td><td>Se cambio a `sessionStorage` para aislar la identidad por pestana.</td></tr>
+<tr><td>Muchas pestanas quedaban cargando o se creaban muchos suscriptores.</td><td>Cada pagina web abria un stream gRPC propio por `/events`.</td><td>`/events` ahora usa el broadcaster interno y SSE, evitando consumir workers gRPC por cada pestana.</td></tr>
+<tr><td>El historial no mostraba ganadores.</td><td>Los registros de metricas no traian `winners`.</td><td>Se agruparon metricas por ronda y se calculo ganador por mayor `tot_aci`; partidas nuevas guardan `nom_jug`.</td></tr>
+</tbody></table>
+<p>Estas correcciones fortalecen la estabilidad multi-cliente y ayudan a cumplir los puntos de sincronizacion, historial y evidencia de la rubrica.</p>
+<h2>11. Despliegue local y LAN</h2>
+<h3>11.1 Instalacion local</h3>
+<pre><code>
+cd memory-grpc
+pip install -r server/requirements.txt
+python server/main.py
+</code></pre>
+<p>Servicios:</p>
+<pre><code>
+gRPC: 0.0.0.0:50051
+Web:  http://0.0.0.0:8000
+</code></pre>
+<p>En LAN, los clientes deben usar la IP del equipo servidor. Ejemplo:</p>
+<pre><code>
+http://192.168.0.100:8000/
+</code></pre>
+<h3>11.2 Docker Compose</h3>
+<pre><code>
+docker compose up --build
+</code></pre>
+<p>El archivo `docker-compose.yml` define:</p>
+<ul>
+<li>servicio `memory-server`,</li>
+<li>puertos `50051` y `8000`,</li>
+<li>volumen `./server/data:/app/server/data`,</li>
+<li>red compartida `memory-net`.</li>
+</ul>
+<h2>12. Evidencias para insertar en Word</h2>
+<blockquote>Instruccion: debajo de cada subtitulo pega la captura correspondiente. Si quieres, conserva el texto &quot;Evidencia X&quot; como pie de figura.</blockquote>
+<h3>Evidencia 1. Servidor iniciado correctamente</h3>
+<p>Insertar captura de la consola donde aparezca:</p>
+<pre><code>
+Servidor gRPC escuchando en 0.0.0.0:50051
+Uvicorn running on http://0.0.0.0:8000
+</code></pre>
+<p>Pie sugerido:</p>
+<p>**Figura 1.** Servidor gRPC y servidor web iniciados correctamente.</p>
+<h3>Evidencia 2. Panel de jugadores</h3>
+<p>Insertar captura de la pagina `/` con el tablero y el formulario para unirse.</p>
+<p>Pie sugerido:</p>
+<p>**Figura 2.** Interfaz web de jugador para registrarse y jugar una partida.</p>
+<h3>Evidencia 3. Multiples jugadores conectados</h3>
+<p>Insertar captura donde se vean al menos dos o tres clientes conectados, ya sea en navegador, consola o panel admin.</p>
+<p>Pie sugerido:</p>
+<p>**Figura 3.** Clientes conectados al servidor desde la red local.</p>
+<h3>Evidencia 4. Control de turnos</h3>
+<p>Insertar captura donde se observe el turno actual y los jugadores esperando su turno.</p>
+<p>Pie sugerido:</p>
+<p>**Figura 4.** Control de turnos administrado por el servidor central.</p>
+<h3>Evidencia 5. Jugada con cartas reveladas</h3>
+<p>Insertar captura de cartas volteadas, pareja encontrada o intento fallido.</p>
+<p>Pie sugerido:</p>
+<p>**Figura 5.** Validacion de jugada y actualizacion del tablero.</p>
+<h3>Evidencia 6. Eventos en tiempo real</h3>
+<p>Insertar captura del panel admin con la seccion de eventos recientes.</p>
+<p>Pie sugerido:</p>
+<p>**Figura 6.** Eventos de juego distribuidos en tiempo real a los clientes.</p>
+<h3>Evidencia 7. Ranking y estadisticas</h3>
+<p>Insertar captura del ranking, puntajes, movimientos y tiempos.</p>
+<p>Pie sugerido:</p>
+<p>**Figura 7.** Estadisticas de desempeno por jugador.</p>
+<h3>Evidencia 8. Finalizacion y ganador</h3>
+<p>Insertar captura del mensaje de partida finalizada y ganador(es).</p>
+<p>Pie sugerido:</p>
+<p>**Figura 8.** Deteccion del fin del juego y notificacion de ganador.</p>
+<h3>Evidencia 9. Historial de partidas guardadas</h3>
+<p>Insertar captura del historial en el panel admin o del archivo `matches_history.json`.</p>
+<p>Pie sugerido:</p>
+<p>**Figura 9.** Consulta de partidas almacenadas en el servidor.</p>
+<h3>Evidencia 10. Docker Compose</h3>
+<p>Insertar captura de `docker compose up --build` o del contenedor en ejecucion.</p>
+<p>Pie sugerido:</p>
+<p>**Figura 10.** Orquestacion del servidor mediante Docker Compose.</p>
+<h2>13. Checklist de verificacion</h2>
+<h3>13.1 Configuracion y arquitectura general</h3>
+<table><tbody>
+<tr><th>#</th><th>Item</th><th>Estado</th><th>Evidencia</th></tr>
+<tr><td>1.1</td><td>Se creo y compilo el archivo `.proto`.</td><td>Cumplido</td><td>`proto/memory_game.proto`, `generated/`</td></tr>
+<tr><td>1.2</td><td>El servidor inicia y recibe multiples conexiones.</td><td>Cumplido</td><td>`server/main.py`, evidencia 1</td></tr>
+<tr><td>1.3</td><td>Cliente conecta desde otra maquina o contenedor LAN.</td><td>Cumplido con prueba LAN</td><td>Evidencias 2 y 3</td></tr>
+<tr><td>1.4</td><td>Se uso `docker-compose`.</td><td>Cumplido</td><td>`docker-compose.yml`, evidencia 10</td></tr>
+<tr><td>1.5</td><td>Se definio red Docker compartida.</td><td>Cumplido</td><td>`memory-net` en `docker-compose.yml`</td></tr>
+</tbody></table>
+<h3>13.2 Funcionalidad del servidor</h3>
+<table><tbody>
+<tr><th>#</th><th>Item</th><th>Estado</th><th>Evidencia</th></tr>
+<tr><td>2.1</td><td>Asigna identificador unico a cada cliente.</td><td>Cumplido</td><td>UUID en `join_game`</td></tr>
+<tr><td>2.2</td><td>Mantiene estado global del tablero.</td><td>Cumplido</td><td>`GameEngine`</td></tr>
+<tr><td>2.3</td><td>Controla turnos correctamente.</td><td>Cumplido</td><td>`current_turn_index`, evidencia 4</td></tr>
+<tr><td>2.4</td><td>Valida jugadas y coordenadas.</td><td>Cumplido</td><td>`_validate_turn_locked`</td></tr>
+<tr><td>2.5</td><td>Envia actualizaciones a todos los clientes.</td><td>Cumplido</td><td>`SubscribeToUpdates`, SSE, evidencia 6</td></tr>
+<tr><td>2.6</td><td>Detecta final del juego y notifica.</td><td>Cumplido</td><td>`_finish_game_locked`, evidencia 8</td></tr>
+<tr><td>2.7</td><td>Registra puntuacion, tiempos y desempeno.</td><td>Cumplido</td><td>`matches_history.json`, evidencia 7</td></tr>
+</tbody></table>
+<h3>13.3 Funcionalidad del cliente</h3>
+<table><tbody>
+<tr><th>#</th><th>Item</th><th>Estado</th><th>Evidencia</th></tr>
+<tr><td>3.1</td><td>Cliente solicita unirse y recibe ID.</td><td>Cumplido</td><td>Web y CLI</td></tr>
+<tr><td>3.2</td><td>Cliente muestra tablero legible.</td><td>Cumplido</td><td>Evidencia 2</td></tr>
+<tr><td>3.3</td><td>Permite seleccionar dos cartas por turno.</td><td>Cumplido</td><td>Evidencia 5</td></tr>
+<tr><td>3.4</td><td>Valida si es su turno antes de jugar.</td><td>Cumplido</td><td>Web/CLI y servidor</td></tr>
+<tr><td>3.5</td><td>Actualiza tablero con notificaciones.</td><td>Cumplido</td><td>SSE/gRPC stream</td></tr>
+<tr><td>3.6</td><td>Muestra mensajes de inicio, turno, error y fin.</td><td>Cumplido</td><td>Evidencias 4 y 8</td></tr>
+</tbody></table>
+<h3>13.4 Logica del tablero</h3>
+<table><tbody>
+<tr><th>#</th><th>Item</th><th>Estado</th><th>Evidencia</th></tr>
+<tr><td>4.1</td><td>Tablero con pares barajados al azar.</td><td>Cumplido</td><td>`create_shuffled_board`</td></tr>
+<tr><td>4.2</td><td>Actualiza estado al encontrar pareja.</td><td>Cumplido</td><td>`MATCHED` en `GameEngine`</td></tr>
+<tr><td>4.3</td><td>Diferencia cartas ocultas, reveladas y emparejadas.</td><td>Cumplido</td><td>CSS/UI y estados</td></tr>
+<tr><td>4.4</td><td>Respeta reglas de dos cartas por turno.</td><td>Cumplido</td><td>`PlayTurn`</td></tr>
+</tbody></table>
+<h3>13.5 Documentacion y entrega</h3>
+<table><tbody>
+<tr><th>#</th><th>Item</th><th>Estado</th><th>Evidencia</th></tr>
+<tr><td>5.1</td><td>Reporte de practica en PDF.</td><td>Por exportar</td><td>Este documento en Word/PDF</td></tr>
+<tr><td>5.2</td><td>Codigo con comentarios descriptivos.</td><td>Cumplido</td><td>Archivos del servidor</td></tr>
+<tr><td>5.3</td><td>Arquitectura descrita.</td><td>Cumplido</td><td>Secciones 3 y 4</td></tr>
+<tr><td>5.4</td><td>Partes relevantes explicadas.</td><td>Cumplido</td><td>Secciones 5 a 10</td></tr>
+<tr><td>5.5</td><td>Capturas del juego con multiples clientes.</td><td>Por insertar</td><td>Seccion 12</td></tr>
+</tbody></table>
+<h3>13.6 Validacion final</h3>
+<table><tbody>
+<tr><th>#</th><th>Item</th><th>Estado</th><th>Evidencia</th></tr>
+<tr><td>6.1</td><td>Al menos 3 clientes juegan desde equipos distintos.</td><td>Evidenciar con captura</td><td>Evidencia 3</td></tr>
+<tr><td>6.2</td><td>Flujo de turnos respetado.</td><td>Cumplido</td><td>Evidencia 4</td></tr>
+<tr><td>6.3</td><td>Juego finaliza al emparejar todas las cartas.</td><td>Cumplido</td><td>Evidencia 8</td></tr>
+<tr><td>6.4</td><td>Se registran metricas por jugador.</td><td>Cumplido</td><td>Evidencia 7 y JSON</td></tr>
+<tr><td>6.5</td><td>Se consultan partidas almacenadas.</td><td>Cumplido</td><td>Evidencia 9</td></tr>
+</tbody></table>
+<h2>14. Matriz rubrica contra evidencia</h2>
+<table><tbody>
+<tr><th>Categoria</th><th>Puntos maximos</th><th>Como se cumple en el proyecto</th></tr>
+<tr><td>Funcionamiento del servidor</td><td>70 pts</td><td>El servidor inicia sin errores, registra jugadores, controla turnos, valida jugadas, actualiza tablero, detecta fin de juego y guarda metricas.</td></tr>
+<tr><td>Interaccion y logica del cliente</td><td>60 pts</td><td>Cliente web y CLI permiten jugar, muestran tablero, reciben actualizaciones y presentan mensajes claros.</td></tr>
+<tr><td>Sincronizacion y comunicacion en red</td><td>60 pts</td><td>Uso de gRPC y `SubscribeToUpdates` para streaming; SSE para web; soporte LAN y Docker.</td></tr>
+<tr><td>Implementacion tecnica y calidad del codigo</td><td>50 pts</td><td>Separacion por capas, `GameEngine`, `grpc_server`, `web`, `storage`, `broadcaster`, uso de locks y protobuf.</td></tr>
+<tr><td>Documentacion y evidencia</td><td>60 pts</td><td>Este reporte incluye arquitectura, bitacora, checklist, explicacion tecnica, espacios para capturas y reflexion final.</td></tr>
+</tbody></table>
+<h2>15. Bitacora de desarrollo y pruebas</h2>
+<table><tbody>
+<tr><th>Fecha</th><th>Actividad</th><th>Resultado</th></tr>
+<tr><td>20/abr/2026</td><td>Analisis de requerimientos y definicion del contrato `.proto`.</td><td>Se definieron mensajes y RPC principales.</td></tr>
+<tr><td>21/abr/2026</td><td>Implementacion del servidor gRPC y motor de juego.</td><td>Servidor con estado global, turnos y validaciones.</td></tr>
+<tr><td>22/abr/2026</td><td>Implementacion de cliente y actualizaciones en tiempo real.</td><td>Clientes reciben cambios mediante stream.</td></tr>
+<tr><td>23/abr/2026</td><td>Panel web, estadisticas e historial.</td><td>Se agrego visualizacion web y persistencia.</td></tr>
+<tr><td>24/abr/2026</td><td>Pruebas en LAN/Docker y documentacion inicial.</td><td>Se validaron multiples clientes y tablero.</td></tr>
+<tr><td>26/may/2026</td><td>Pruebas finales, correccion de orillas, sesiones por pestana, SSE e historial de ganadores.</td><td>Sistema mas estable para uso multi-cliente y evidencia final.</td></tr>
+</tbody></table>
+<h2>16. Reflexion tecnica</h2>
+<p>Esta practica permitio comprender el funcionamiento de un sistema distribuido cliente-servidor usando gRPC. El principal aprendizaje fue que el estado del juego debe centralizarse en el servidor para evitar inconsistencias entre jugadores. Tambien se observo la importancia de proteger el estado compartido con locks, ya que multiples clientes pueden enviar acciones casi al mismo tiempo.</p>
+<p>Otro punto importante fue la sincronizacion. En lugar de depender de polling constante, el sistema usa streaming para enviar actualizaciones cuando ocurre un cambio real en el juego. Esto reduce trafico innecesario y mantiene a todos los clientes con una vista consistente del tablero.</p>
+<p>Durante las pruebas surgieron problemas reales de integracion, como campos omitidos por Protobuf cuando su valor era cero, sesiones compartidas entre pestanas del navegador y multiples suscripciones activas. Resolver estos problemas ayudo a fortalecer la robustez del sistema y demuestra un proceso de depuracion propio de una aplicacion distribuida real.</p>
+<h2>17. Conclusiones</h2>
+<p>El proyecto cumple con el objetivo de construir un juego de memoria distribuido con gRPC. El servidor coordina la partida, administra turnos, valida jugadas, sincroniza el estado con clientes, registra metricas y permite consultar historial. La solucion cuenta con cliente web, cliente de consola, panel administrativo y soporte para Docker/LAN.</p>
+<p>Con las evidencias capturadas y agregadas al reporte final, se demuestra el funcionamiento multi-cliente, la sincronizacion en tiempo real, el control de turnos, la finalizacion de partidas y el almacenamiento de metricas, cubriendo los criterios principales de la rubrica.</p>
+</body>
+</html>

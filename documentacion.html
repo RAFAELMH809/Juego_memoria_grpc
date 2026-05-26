@@ -1,0 +1,363 @@
+<h1 id="documentacion-del-proyecto">Documentacion del proyecto</h1>
+<p>Fecha: 2026-05-21<br />
+Equipo: [Completar nombres]</p>
+<h2 id="alcance">1. Alcance</h2>
+<p>Este documento valida el cumplimiento del checklist de la practica y describe la arquitectura del juego de memoria distribuido con gRPC.<br />
+Se mantiene el diseno actual del tablero y los tamanos soportados: 4x4, 6x6, 8x8.</p>
+<h2 id="arquitectura-y-componentes">2. Arquitectura y componentes</h2>
+<ul>
+<li>Contrato gRPC: <a href="proto/memory_game.proto">proto/memory_game.proto</a></li>
+<li>Servidor gRPC: <a href="server/app/grpc_server.py">server/app/grpc_server.py</a></li>
+<li>Logica de juego: <a href="server/app/game_engine.py">server/app/game_engine.py</a></li>
+<li>Persistencia de partidas: <a href="server/app/storage.py">server/app/storage.py</a></li>
+<li>Modelos y metricas: <a href="server/app/models.py">server/app/models.py</a></li>
+<li>Panel web + SSE: <a href="server/app/web.py">server/app/web.py</a></li>
+<li>Configuracion: <a href="server/app/config.py">server/app/config.py</a></li>
+<li>Arranque del servidor: <a href="server/main.py">server/main.py</a></li>
+<li>Cliente CLI: <a href="clients/python-client/client.py">clients/python-client/client.py</a></li>
+<li>Bots de prueba (HTTP): <a href="scripts/bot_vs_bot_runner.py">scripts/bot_vs_bot_runner.py</a></li>
+<li>Docker compose: <a href="docker-compose.yml">docker-compose.yml</a></li>
+<li>README tecnico: <a href="README.md">README.md</a></li>
+</ul>
+<h2 id="contrato-grpc-resumen">3. Contrato gRPC (resumen)</h2>
+<p>RPCs principales (ver <a href="proto/memory_game.proto">proto/memory_game.proto</a>):</p>
+<ul>
+<li>JoinGame: registro y asignacion de player_id</li>
+<li>GetBoardState: snapshot publico del tablero y estado</li>
+<li>PlayTurn: jugada con 2 coordenadas</li>
+<li>SubscribeToUpdates: stream server-side de eventos</li>
+<li>GetStats: ranking y estadisticas</li>
+<li>GetMatchHistory: historial persistido</li>
+</ul>
+<h2 id="configuracion-y-despliegue">4. Configuracion y despliegue</h2>
+<h3 id="local">4.1 Local</h3>
+<ul>
+<li>Crear entorno virtual y dependencias:
+<ul>
+<li>pip install -r server/requirements.txt</li>
+</ul></li>
+<li>Generar stubs protobuf:
+<ul>
+<li>./scripts/generate_proto.ps1 (Windows)</li>
+<li>./scripts/generate_proto.sh (Linux/macOS)</li>
+</ul></li>
+<li>Iniciar servidor:
+<ul>
+<li>python server/main.py</li>
+</ul></li>
+<li>Iniciar cliente:
+<ul>
+<li>python clients/python-client/client.py –host 127.0.0.1 –port 50051 –name Ana</li>
+</ul></li>
+</ul>
+<h3 id="docker-compose">4.2 Docker Compose</h3>
+<ul>
+<li>docker compose up –build</li>
+</ul>
+<p>Servicios expuestos: - gRPC: 0.0.0.0:50051 - Web: http://localhost:8000</p>
+<p>Variables relevantes (ver <a href="server/app/config.py">server/app/config.py</a> y <a href="docker-compose.yml">docker-compose.yml</a>): - BOARD_ROWS, BOARD_COLS - MIN_PLAYERS, MAX_PLAYERS - REVEAL_DELAY_SECONDS - GRPC_MAX_WORKERS</p>
+<h2 id="checklist-de-verificacion-con-evidencia">5. Checklist de verificacion (con evidencia)</h2>
+<p>Estado: - OK: disponible en el codigo - Pendiente: requiere prueba en entorno real o evidencia adicional</p>
+<h3 id="configuracion-y-arquitectura-general">5.1 Configuracion y arquitectura general</h3>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Item</th>
+<th>Estado</th>
+<th>Evidencia</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1.1 .proto creado y compilado</td>
+<td>OK</td>
+<td><a href="proto/memory_game.proto">proto/memory_game.proto</a>, <a href="scripts/generate_proto.ps1">scripts/generate_proto.ps1</a>, <a href="scripts/generate_proto.sh">scripts/generate_proto.sh</a>, <a href="generated/memory_game_pb2.py">generated/memory_game_pb2.py</a></td>
+</tr>
+<tr class="even">
+<td>1.2 Servidor inicia y soporta multiples conexiones</td>
+<td>OK</td>
+<td><a href="server/main.py">server/main.py</a>, <a href="server/app/grpc_server.py">server/app/grpc_server.py</a></td>
+</tr>
+<tr class="odd">
+<td>1.3 Cliente conecta desde otra maquina/LAN</td>
+<td>Pendiente (prueba LAN)</td>
+<td><a href="clients/python-client/client.py">clients/python-client/client.py</a></td>
+</tr>
+<tr class="even">
+<td>1.4 Docker Compose levanta servicios</td>
+<td>OK</td>
+<td><a href="docker-compose.yml">docker-compose.yml</a></td>
+</tr>
+<tr class="odd">
+<td>1.5 Red Docker compartida definida</td>
+<td>OK</td>
+<td><a href="docker-compose.yml">docker-compose.yml</a></td>
+</tr>
+</tbody>
+</table>
+<h3 id="funcionalidad-del-servidor">5.2 Funcionalidad del servidor</h3>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Item</th>
+<th>Estado</th>
+<th>Evidencia</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>2.1 ID unico por cliente</td>
+<td>OK</td>
+<td><a href="server/app/game_engine.py">server/app/game_engine.py</a></td>
+</tr>
+<tr class="even">
+<td>2.2 Estado global del tablero</td>
+<td>OK</td>
+<td><a href="server/app/game_engine.py">server/app/game_engine.py</a></td>
+</tr>
+<tr class="odd">
+<td>2.3 Control de turnos</td>
+<td>OK</td>
+<td><a href="server/app/game_engine.py">server/app/game_engine.py</a></td>
+</tr>
+<tr class="even">
+<td>2.4 Validacion de jugadas</td>
+<td>OK</td>
+<td><a href="server/app/game_engine.py">server/app/game_engine.py</a></td>
+</tr>
+<tr class="odd">
+<td>2.5 Actualizaciones a todos los clientes</td>
+<td>OK</td>
+<td><a href="server/app/broadcaster.py">server/app/broadcaster.py</a>, <a href="server/app/grpc_server.py">server/app/grpc_server.py</a></td>
+</tr>
+<tr class="even">
+<td>2.6 Detecta fin del juego y notifica</td>
+<td>OK</td>
+<td><a href="server/app/game_engine.py">server/app/game_engine.py</a>, <a href="server/app/grpc_server.py">server/app/grpc_server.py</a></td>
+</tr>
+<tr class="odd">
+<td>2.7 Registro de puntuacion, tiempos y desempeno</td>
+<td>OK</td>
+<td><a href="server/app/models.py">server/app/models.py</a>, <a href="server/app/game_engine.py">server/app/game_engine.py</a></td>
+</tr>
+</tbody>
+</table>
+<h3 id="funcionalidad-del-cliente">5.3 Funcionalidad del cliente</h3>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Item</th>
+<th>Estado</th>
+<th>Evidencia</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>3.1 Cliente solicita unirse y recibe ID</td>
+<td>OK</td>
+<td><a href="clients/python-client/client.py">clients/python-client/client.py</a></td>
+</tr>
+<tr class="even">
+<td>3.2 Tablero legible en consola</td>
+<td>OK</td>
+<td><a href="clients/python-client/client.py">clients/python-client/client.py</a></td>
+</tr>
+<tr class="odd">
+<td>3.3 Seleccion de dos cartas por turno</td>
+<td>OK</td>
+<td><a href="clients/python-client/client.py">clients/python-client/client.py</a></td>
+</tr>
+<tr class="even">
+<td>3.4 Validacion local de turno antes de jugar</td>
+<td>OK</td>
+<td><a href="clients/python-client/client.py">clients/python-client/client.py</a></td>
+</tr>
+<tr class="odd">
+<td>3.5 Actualiza tablero con notificaciones</td>
+<td>OK</td>
+<td><a href="clients/python-client/client.py">clients/python-client/client.py</a></td>
+</tr>
+<tr class="even">
+<td>3.6 Mensajes adecuados (inicio, turno, errores, fin)</td>
+<td>OK</td>
+<td><a href="clients/python-client/client.py">clients/python-client/client.py</a></td>
+</tr>
+</tbody>
+</table>
+<h3 id="logica-del-tablero">5.4 Logica del tablero</h3>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Item</th>
+<th>Estado</th>
+<th>Evidencia</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>4.1 Pares barajados al azar</td>
+<td>OK</td>
+<td><a href="server/app/utils.py">server/app/utils.py</a></td>
+</tr>
+<tr class="even">
+<td>4.2 Estado se actualiza al encontrar pareja</td>
+<td>OK</td>
+<td><a href="server/app/game_engine.py">server/app/game_engine.py</a></td>
+</tr>
+<tr class="odd">
+<td>4.3 Diferencia visual oculta/revelada/emparejada</td>
+<td>OK</td>
+<td><a href="server/app/game_engine.py">server/app/game_engine.py</a></td>
+</tr>
+<tr class="even">
+<td>4.4 Reglas: dos cartas por turno</td>
+<td>OK</td>
+<td><a href="server/app/game_engine.py">server/app/game_engine.py</a></td>
+</tr>
+</tbody>
+</table>
+<h3 id="documentacion-y-entrega">5.5 Documentacion y entrega</h3>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Item</th>
+<th>Estado</th>
+<th>Evidencia</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>5.1 Reporte en PDF</td>
+<td>Pendiente (exportar este documento)</td>
+<td><a href="documentacion.md">documentacion.md</a></td>
+</tr>
+<tr class="even">
+<td>5.2 Codigo documentado con comentarios</td>
+<td>OK</td>
+<td><a href="server/app/broadcaster.py">server/app/broadcaster.py</a>, <a href="server/app/game_engine.py">server/app/game_engine.py</a>, <a href="server/app/web.py">server/app/web.py</a></td>
+</tr>
+<tr class="odd">
+<td>5.3 Arquitectura descrita</td>
+<td>OK</td>
+<td><a href="documentacion.md">documentacion.md</a>, <a href="README.md">README.md</a></td>
+</tr>
+<tr class="even">
+<td>5.4 Partes relevantes explicadas</td>
+<td>OK</td>
+<td><a href="documentacion.md">documentacion.md</a></td>
+</tr>
+<tr class="odd">
+<td>5.5 Capturas con multiples clientes</td>
+<td>Pendiente (agregar capturas)</td>
+<td>Seccion 7</td>
+</tr>
+</tbody>
+</table>
+<h3 id="validacion-final-minimo-indispensable">5.6 Validacion final (minimo indispensable)</h3>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Item</th>
+<th>Estado</th>
+<th>Evidencia</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>6.1 3 clientes desde equipos distintos</td>
+<td>Pendiente (prueba LAN)</td>
+<td><a href="clients/python-client/client.py">clients/python-client/client.py</a></td>
+</tr>
+<tr class="even">
+<td>6.2 Flujo de turnos respetado</td>
+<td>OK</td>
+<td><a href="server/app/game_engine.py">server/app/game_engine.py</a>, <a href="clients/python-client/client.py">clients/python-client/client.py</a></td>
+</tr>
+<tr class="odd">
+<td>6.3 Juego finaliza al completar parejas</td>
+<td>OK</td>
+<td><a href="server/app/game_engine.py">server/app/game_engine.py</a></td>
+</tr>
+<tr class="even">
+<td>6.4 Metricas por jugador registradas</td>
+<td>OK</td>
+<td><a href="server/app/models.py">server/app/models.py</a>, <a href="server/app/game_engine.py">server/app/game_engine.py</a></td>
+</tr>
+<tr class="odd">
+<td>6.5 Consulta de partidas almacenadas</td>
+<td>OK</td>
+<td><a href="server/app/storage.py">server/app/storage.py</a>, <a href="server/app/grpc_server.py">server/app/grpc_server.py</a>, <a href="server/app/web.py">server/app/web.py</a></td>
+</tr>
+</tbody>
+</table>
+<h2 id="ejecucion-y-evidencia">6. Ejecucion y evidencia</h2>
+<p>Las siguientes salidas fueron capturadas en la ejecucion real del 2026-05-21.<br />
+En esta corrida el puerto gRPC fue 50052 por conflicto local en 50051.</p>
+<h3 id="inicio-del-servidor-captura-real">6.1 Inicio del servidor (captura real)</h3>
+<pre><code>2026-05-21 18:45:31,629 | INFO | memory.main | Servidor gRPC escuchando en 0.0.0.0:50052
+INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)</code></pre>
+<h3 id="cliente-cli-joingame-y-eventos-pendiente-de-captura">6.2 Cliente CLI: JoinGame y eventos (pendiente de captura)</h3>
+<p>Comando sugerido (usar el puerto gRPC real):</p>
+<pre><code>python clients/python-client/client.py --host 127.0.0.1 --port 50052 --name Ana</code></pre>
+<h3 id="bot-vs-bot-captura-real">6.3 Bot vs bot (captura real)</h3>
+<pre><code>Generando 3 partidas en http://127.0.0.1:8000 en modo mixed con secuencia [2, 3, 4]...
+[1/3] match=095e168d bots=2 board=4x4 turns=274 winners=Santiago Paredes
+[2/3] match=fe24bbe4 bots=3 board=6x6 turns=593 winners=Paula Rojas
+[3/3] match=785495ec bots=4 board=8x8 turns=1166 winners=Joaquin Flores
+Listo. 3 partidas generadas en 156.0s
+Distribucion de tableros generados:
+  4x4: 1
+  6x6: 1
+  8x8: 1</code></pre>
+<h2 id="capturas-requeridas-pendientes">7. Capturas requeridas (pendientes)</h2>
+<p>Agregar capturas reales en esta seccion:</p>
+<ol type="1">
+<li>Servidor en ejecucion (consola) y panel web.</li>
+<li>Dos o mas clientes conectados mostrando el tablero.</li>
+<li>Evento de turno cambiado y jugada valida.</li>
+<li>Fin del juego y ganador(es).</li>
+<li>Consulta de historial (API o panel admin).</li>
+<li>Estadisticas/ranking.</li>
+</ol>
+<h2 id="pruebas-recomendadas-para-cerrar-pendientes">8. Pruebas recomendadas para cerrar pendientes</h2>
+<ol type="1">
+<li>Prueba LAN con 3 clientes en equipos distintos (item 1.3 y 6.1).</li>
+<li>Capturar pantalla de clientes y servidor en ejecucion (item 5.5).</li>
+<li>Exportar este documento a PDF (item 5.1).</li>
+</ol>
+<h2 id="notas-de-cumplimiento-de-tamanos-de-tablero">9. Notas de cumplimiento de tamanos de tablero</h2>
+<ul>
+<li>4x4, 6x6 y 8x8 estan soportados por la logica del servidor.</li>
+<li>Ajuste automatico por cantidad de jugadores y ajuste manual por admin.</li>
+<li>Evidencia: <a href="server/app/game_engine.py">server/app/game_engine.py</a>, <a href="server/app/config.py">server/app/config.py</a></li>
+</ul>

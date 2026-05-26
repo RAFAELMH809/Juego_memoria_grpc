@@ -22,3 +22,9 @@ services:
     volumes:
       - ./server/data:/app/server/data
     restart: unless-stopped
+    networks:
+      - memory-net
+
+networks:
+  memory-net:
+    driver: bridge
